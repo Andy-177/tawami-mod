@@ -1138,6 +1138,11 @@ public class ComputeSkinningPipeline {
      */
     public void drawRange(SubMeshRange range, int diffuseTextureId, MaterialRenderPlan plan,
                           Matrix4f modelView, Matrix4f projection, ShaderProgram shader, int packedLight) {
+        drawRange(range, diffuseTextureId, plan, modelView, projection, shader, packedLight, 1);
+    }
+
+    void drawRange(SubMeshRange range, int diffuseTextureId, MaterialRenderPlan plan,
+                   Matrix4f modelView, Matrix4f projection, ShaderProgram shader, int packedLight, float gain) {
         RenderSystem.assertOnRenderThread();
         if (!hasValidOutput() || shader == null || range == null) {
             return;
@@ -1150,7 +1155,8 @@ public class ComputeSkinningPipeline {
             RgbaColor factor = plan.colorFactor();
             float alphaCutoff = plan.alphaTested() ? 0.1f : 0.0f;
             drawDirect(range.combinedStartIndex, range.indexCount, diffuseTextureId,
-                    factor.r(), factor.g(), factor.b(), factor.a(), alphaCutoff, modelView, projection, packedLight);
+                    factor.r() * gain, factor.g() * gain, factor.b() * gain, factor.a(),
+                    alphaCutoff, modelView, projection, packedLight);
             return;
         }
 
@@ -1168,7 +1174,7 @@ public class ComputeSkinningPipeline {
 
             try {
                 RenderSystem.setShaderTexture(0, diffuseTextureId);
-                RenderSystem.setShaderColor(factor.r(), factor.g(), factor.b(), factor.a());
+                RenderSystem.setShaderColor(factor.r() * gain, factor.g() * gain, factor.b() * gain, factor.a());
                 shader.initializeUniforms(VertexFormat.DrawMode.TRIANGLES, modelView, projection,
                         MinecraftClient.getInstance().getWindow());
                 boolean bound = false;

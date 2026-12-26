@@ -3,6 +3,7 @@ package me.mzy.tawami.minecraft.client.input;
 import me.mzy.tawami.minecraft.Tawami;
 import me.mzy.tawami.assets.config.TawamiConfig;
 import me.mzy.tawami.minecraft.client.ClientVehicleManager;
+import me.mzy.tawami.simulation.physics.LampCircuit.Control;
 import me.mzy.tawami.simulation.physics.SoftBodyVehicle;
 import me.mzy.tawami.simulation.physics.electrics.ElectricBus;
 import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
@@ -23,6 +24,8 @@ import org.joml.Vector3d;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 
 /** Polls configured vehicle controls and owns their edge-triggered state. */
@@ -54,6 +57,8 @@ public final class VehicleInputHandler {
     private boolean resetWasPressed;
     private boolean exitWasPressed;
     private SoftBodyVehicle controlledVehicle;
+    private final EnumMap<Control, List<InputUtil.Key>> lampKeys = new EnumMap<>(Control.class);
+    private final EnumSet<Control> heldLamps = EnumSet.noneOf(Control.class);
 
     public VehicleInputHandler(TawamiConfig.Input input) {
         TawamiConfig.Input defaults = TawamiConfig.Input.defaults();
@@ -70,6 +75,11 @@ public final class VehicleInputHandler {
         autoClutchToggle = resolve(configured.autoClutchToggle, defaults.autoClutchToggle, "autoClutchToggle");
         rangeBoxToggle = resolve(configured.rangeBoxToggle, defaults.rangeBoxToggle, "rangeBoxToggle");
         resetVehicle = resolve(configured.resetVehicle, defaults.resetVehicle, "resetVehicle");
+        lampKeys.put(Control.HEADLAMPS, resolve(configured.headlamps, defaults.headlamps, "headlamps"));
+        lampKeys.put(Control.LEFT, resolve(configured.turnLeft, defaults.turnLeft, "turnLeft"));
+        lampKeys.put(Control.RIGHT, resolve(configured.turnRight, defaults.turnRight, "turnRight"));
+        lampKeys.put(Control.HAZARDS, resolve(configured.hazards, defaults.hazards, "hazards"));
+        lampKeys.put(Control.FOG, resolve(configured.fogLights, defaults.fogLights, "fogLights"));
 
         steeringTimes = times(configured.steering, defaults.steering);
         throttleTimes = times(configured.throttle, defaults.throttle);
@@ -98,6 +108,15 @@ public final class VehicleInputHandler {
             releaseContinuousInputs(controlledVehicle);
             controlledVehicle = nextControlled;
             configureInputFilter(controlledVehicle);
+        }
+
+        for (var entry : lampKeys.entrySet()) {
+            Control action = entry.getKey();
+            if (!pressed(window, entry.getValue())) {
+                heldLamps.remove(action);
+            } else if (heldLamps.add(action) && gameplayInput && controlledVehicle != null) {
+                controlledVehicle.lamps.press(action);
+            }
         }
 
         if (controlledVehicle == null) {

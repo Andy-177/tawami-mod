@@ -915,6 +915,7 @@ public final class PowertrainSystem implements PowertrainControlPort {
         if (u.hydraulic != null) return (float)u.lockupCommand;
         return 1-u.effectivePedal;
     }
+    public boolean engineRunning() { return running; }
     public String debugCurrentGearName() { return gearName; }
     public String drivingShiftDisplay() { return drivingShiftDisplay; }
     public boolean defaultSportMode() {

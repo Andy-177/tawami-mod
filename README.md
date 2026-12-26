@@ -154,6 +154,8 @@ with a warning in the log rather than breaking the section.
 | `starter` | key | V |
 | `shiftUp` / `shiftDown` | key | X / Z |
 | `rangeBoxToggle` | key | B |
+| `headlamps` / `fogLights` | key | H / I |
+| `turnLeft` / `turnRight` / `hazards` | key | J / K / U |
 | `resetVehicle` | key | G |
 | `steering` | axis | ← / → |
 | `throttle` | axis | ↑ |
@@ -209,6 +211,9 @@ the following defaults:
 | Starter (ignition) | V |
 | Shift up / down | X / Z |
 | Range box toggle | B |
+| Headlamps (off / low / high) | H |
+| Left / right indicator | J / K |
+| Hazard lights / fog lights | U / I |
 | Reset vehicle to player | G |
 | Exit vehicle | Left Shift |
 

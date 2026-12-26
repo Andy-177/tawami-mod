@@ -11,9 +11,7 @@ import java.util.Set;
 
 /**
  * Immutable descriptor for one BeamNG material, derived from a
- * {@code *.materials.json} entry. Only the fields needed for a future
- * diffuse/alpha rendering pass are retained; PBR fields are intentionally not
- * captured yet.
+ * {@code *.materials.json} entry. Retains the fields used for base and emissive rendering.
  *
  * <p>Fields are keyed by the authoritative {@link #mapTo} in the index (see
  * {@link MaterialLibrary}), but the original name and {@code mapTo} casing are
@@ -102,7 +100,7 @@ public final class MaterialDefinition {
 
     /** Archive/path diagnostic identifying where this material was defined. */
     public final String source;
-    final boolean glowMapPlaceholder;
+    public final boolean glowMapPlaceholder;
 
     // Scope the plan to this immutable definition, including its namespace and reload lifetime.
     private transient volatile MaterialRenderPlan cachedPlan;
@@ -117,14 +115,18 @@ public final class MaterialDefinition {
         return plan;
     }
 
+    /** Separate immutable plan for the first active emission layer, if present. */
+    public final MaterialRenderPlan emission;
+
     MaterialDefinition(String name, String mapTo, int activeLayers,
-                       List<MaterialStage> stages, RgbaColor baseColorFactor,
+                       List<MaterialStage> stages, RgbaColor baseColorFactor, MaterialRenderPlan emission,
                        float alphaRef, boolean translucent, boolean doubleSided, Float opacityFactor,
                        String translucentBlendOp, float version, String source, boolean glowMapPlaceholder) {
         this.name = name;
         this.mapTo = mapTo;
         this.activeLayers = activeLayers;
         this.stages = stages;
+        this.emission = emission;
         this.baseColorFactor = baseColorFactor;
         this.alphaRef = alphaRef;
         this.translucent = translucent;
@@ -152,13 +154,14 @@ public final class MaterialDefinition {
         if (mapTo == null || mapTo.isEmpty()) return null;
 
         JsonElement stages = json.get("Stages");
+        int layers = integer(json, "activeLayers", 1);
         String blendOp = string(json, "translucentBlendOp");
         return new MaterialDefinition(
                 name,
                 mapTo,
-                integer(json, "activeLayers", 1),
+                layers,
                 parseStages(stages),
-                parseColorFactor(json),
+                parseColorFactor(json), emissionPlan(stages, layers),
                 normalizeAlphaRef(number(json, "alphaRef", 0f)),
                 bool(json, "translucent", false),
                 bool(json, "doubleSided", false),
@@ -210,11 +213,31 @@ public final class MaterialDefinition {
         return Collections.unmodifiableList(out);
     }
 
+    private static MaterialRenderPlan emissionPlan(JsonElement stages, int layers) {
+        if (!(stages instanceof JsonArray array)) return null;
+        int limit = Math.min(4, Math.min(layers, array.size()));
+        for (int i = 0; i < limit; i++) {
+            if (!(array.get(i) instanceof JsonObject stage)) continue;
+            String map = string(stage, "emissiveMap");
+            if (map == null || map.isBlank()) continue;
+            RgbaColor tint = readColor(stage.get("emissiveFactor"));
+            if (tint == null) tint = RgbaColor.WHITE;
+            if (!Float.isFinite(tint.r()) || !Float.isFinite(tint.g()) || !Float.isFinite(tint.b())
+                    || !Float.isFinite(tint.a()) || number(stage, "emissiveIntensityNits", 1) <= 0) return null;
+            return MaterialRenderPlan.translucent(map, null, tint, "Additive");
+        }
+        return null;
+    }
+
     private static RgbaColor parseColorFactor(JsonObject json) {
         JsonElement factor = json.get("baseColorFactor");
         if (factor == null) {
             factor = json.get("diffuseColor"); // legacy name
         }
+        return readColor(factor);
+    }
+
+    private static RgbaColor readColor(JsonElement factor) {
         if (factor == null || factor.isJsonNull()) {
             return null;
         }

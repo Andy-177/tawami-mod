@@ -158,6 +158,8 @@ public final class MaterialRenderPlanner {
             opacityPath = colorOnlyOpacityPath;
             if (colorOnlyBaseFactor != null) {
                 baseFactor = colorOnlyBaseFactor;
+            } else if (material.emission != null && material.baseColorFactor == null) {
+                baseFactor = new RgbaColor(0, 0, 0, 1);
             }
         }
         Float explicitOpacity = stageOpacityFactor != null ? stageOpacityFactor : material.opacityFactor;

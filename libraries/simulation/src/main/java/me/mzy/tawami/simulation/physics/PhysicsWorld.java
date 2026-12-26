@@ -620,6 +620,9 @@ public class PhysicsWorld {
      */
     public double[] commitPreparedStep(StepResult result) {
         long commitStartedNanos = System.nanoTime();
+        for (SoftBodyVehicle vehicle : result.preparedStep().activeVehicles()) {
+            vehicle.publishLights(result.preparedStep().dt());
+        }
         host.publish(result.preparedStep().activeVehicles());
         double[] timings = result.timings();
         timings[8] = (System.nanoTime() - commitStartedNanos) / 1_000_000.0;

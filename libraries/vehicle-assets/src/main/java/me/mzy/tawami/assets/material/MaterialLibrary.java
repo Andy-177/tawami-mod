@@ -52,8 +52,8 @@ import java.util.Set;
  * DAE only knows raw mesh material names (e.g. {@code pickup_lowbeamglass}).
  * A name with no direct definition or only empty stages can resolve through
  * the alias to the lights-off material ({@code pickup_lightglass}). Alias resolution is
- * scoped to the requesting namespace and can never leak across vehicles. Live
- * emissive switching ({@code on}/{@code on_intense}) remains out of scope.
+ * scoped to the requesting namespace and can never leak across vehicles. The
+ * renderer selects live variants per vehicle without changing this index.
  * Deformation switching is selected per flexbody by the renderer using the
  * physics layer's latched deform-group state; this index remains immutable and
  * simply resolves the selected base or damaged material name.
