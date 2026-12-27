@@ -86,6 +86,7 @@ public final class TawamiConfig {
         public Boolean autoUpshiftLift;
         public KeyBinding rangeBoxToggle;
         public KeyBinding resetVehicle;
+        public KeyBinding headlamps, turnLeft, turnRight, hazards, fogLights;
 
         /** Runtime defaults; these are deliberately not serialized into a new config file. */
         public static Input defaults() {
@@ -107,6 +108,11 @@ public final class TawamiConfig {
             defaults.autoClutchToggle = new KeyBinding("key.keyboard.n");
             defaults.rangeBoxToggle = new KeyBinding("key.keyboard.b");
             defaults.resetVehicle = new KeyBinding("key.keyboard.g");
+            defaults.headlamps = new KeyBinding("key.keyboard.h");
+            defaults.turnLeft = new KeyBinding("key.keyboard.j");
+            defaults.turnRight = new KeyBinding("key.keyboard.k");
+            defaults.hazards = new KeyBinding("key.keyboard.u");
+            defaults.fogLights = new KeyBinding("key.keyboard.i");
             return defaults;
         }
     }

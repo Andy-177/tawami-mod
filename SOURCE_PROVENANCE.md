@@ -27,6 +27,11 @@ not included. This is not a claim that development was historically clean-room.
 
 ## Current implementation inputs
 
+- Vehicle lamps were implemented on main after reviewing the lighting proposal
+  in PR #1. No commits or assets were imported from the proposal. Public format
+  references, timing reference and project approximations are recorded in
+  [Vehicle lamps](docs/LIGHTING.md). Regression inputs are synthetic.
+
 - Expression functions and JBeam merging: public format documentation, original
   mathematical/ownership rules and self-authored black-box fixtures.
 - Wheels, props and dampers: independently written project geometry/constraint

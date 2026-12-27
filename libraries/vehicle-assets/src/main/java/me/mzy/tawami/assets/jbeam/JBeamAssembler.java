@@ -99,6 +99,7 @@ public class JBeamAssembler {
             // components contributed by another selected part.
             JsonObject assembledData = JBeamPartMerger.mergeParts(
                     activeParts.stream().map(entry -> entry.json).toList());
+            GlowMapCompiler.load(assembledData, vehicle.lamps);
             BeamExpressionContext expressionContext = BeamExpressionContext.of(
                     globalVariables, expressionRoot(assembledData));
 

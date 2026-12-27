@@ -742,7 +742,7 @@ public final class CollisionPipeline {
             for (SoftBodyVehicle nodeVehicle : activeVehicles) {
                 CollisionChunkIndex nodeChunks = nodeVehicle.collisionChunks;
                 boolean self = nodeVehicle == triangleVehicle;
-                if (!self && (triangleChunks.isolated() || nodeChunks.isolated())) continue;
+                if (!self && !triangleChunks.meshletsOverlapVehicleNodes(nodeChunks)) continue;
                 int firstNodeChunk = triangleChunks.firstNodeChunkCandidate(meshlet, nodeChunks);
                 for (int sortedChunk = firstNodeChunk;
                      sortedChunk < nodeChunks.nodeChunkCount(); sortedChunk++) {

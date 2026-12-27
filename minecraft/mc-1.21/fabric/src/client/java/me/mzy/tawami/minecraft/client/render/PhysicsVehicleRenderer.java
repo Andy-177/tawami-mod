@@ -50,10 +50,10 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
 
     /** Capture the current view depth once and keep the per-range state together during sorting. */
     record TranslucentDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material,
-                           int light, float depth) {
+                           int light, float depth, float emission) {
         TranslucentDraw(SubMeshRange range, MaterialRenderPlan plan, MaterialDefinition material,
                         int light, Matrix4f modelView) {
-            this(range, plan, material, light, ComputeSkinningPipeline.viewSpaceDepth(modelView, range));
+            this(range, plan, material, light, ComputeSkinningPipeline.viewSpaceDepth(modelView, range), 0);
         }
 
         static void sortBackToFront(List<TranslucentDraw> draws) {
@@ -206,12 +206,25 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
         List<TranslucentDraw> translucent = new ArrayList<>();
         boolean cutout = false;
         for (SubMeshRange range : pipeline.getSubMeshRanges()) {
-            MaterialDefinition material = resolveMaterial(vehicle, flex, range);
-            MaterialRenderPlan plan = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(material), paintOverride);
-            if (plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT) {
-                translucent.add(new TranslucentDraw(range, plan, material, packedLight, modelView));
-                continue;
+            var lamp = vehicle.lamps.lookup(range.materialName);
+            MaterialDefinition variant = lamp == null || lamp.material() == null ? null
+                    : MaterialLibrary.getMaterial(flex.vehicleNamespace, lamp.material());
+            if (lamp != null && lamp.material() != null && (variant == null || variant.glowMapPlaceholder)) {
+                warnOnceMissingMaterial(flex.vehicleNamespace, lamp.material());
+                variant = null;
             }
+            MaterialDefinition material = resolveMaterial(vehicle, flex, range, variant);
+            MaterialRenderPlan plan = VehiclePaintColor.applyTo(MaterialRenderPlanner.plan(material), paintOverride);
+            boolean blended = plan.mode() == MaterialRenderPlan.RenderMode.TRANSLUCENT;
+            if (blended) translucent.add(new TranslucentDraw(range, plan, material, packedLight, modelView));
+            if (material != null && material.emission != null) {
+                float strength = lamp == null ? 1 : material == variant ? lamp.strength() : 0;
+                if (strength > 0) {
+                    translucent.add(new TranslucentDraw(range, material.emission, material,
+                            0x00F000F0, ComputeSkinningPipeline.viewSpaceDepth(modelView, range), strength));
+                }
+            }
+            if (blended) continue;
 
             // Opaque and cutout ranges already arrive in draw order.
             if (cutout != plan.alphaTested()) {
@@ -296,7 +309,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                 // Scoped to the double-sided lamp-lens set only — window glass,
                 // windshields, housings and every other translucent range keep
                 // GL_LESS (see isDoubleSidedLampLens).
-                RenderSystem.depthFunc(isDoubleSidedLampLens(range.materialName, meshMaterialNames, material)
+                RenderSystem.depthFunc(draw.emission > 0 || isDoubleSidedLampLens(range.materialName, meshMaterialNames, material)
                         ? GL11.GL_LEQUAL : GL11.GL_LESS);
                 int[] blend = blendFuncFor(plan.blendOp());
                 if (blend[0] == GL11.GL_SRC_ALPHA && blend[1] == GL11.GL_ONE_MINUS_SRC_ALPHA) {
@@ -304,9 +317,22 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
                 } else {
                     RenderSystem.blendFunc(blend[0], blend[1]);
                 }
-                int textureId = resolveSampler0TextureId(flex, range, plan);
-                pipeline.drawRange(range, textureId, plan, modelView, projection,
-                        RenderSystem.getShader(), draw.light);
+                if (draw.emission > 0) {
+                    // A missing emission mask must never turn the entire surface white.
+                    TextureResource mask = MaterialLibrary.resolveTexture(plan.diffusePath());
+                    if (mask == null) {
+                        warnOnceUnresolvedTexture(flex.vehicleNamespace, range.materialName, plan.diffusePath());
+                        continue;
+                    }
+                    int texture = VehicleTextureUploader.INSTANCE.getOrUpload(mask, flex.vehicleNamespace, false);
+                    if (texture == VehicleTextureUploader.INSTANCE.getWhiteTexture()) continue;
+                    pipeline.drawRange(range, texture, plan, modelView, projection,
+                            RenderSystem.getShader(), draw.light, draw.emission);
+                } else {
+                    int textureId = resolveSampler0TextureId(flex, range, plan);
+                    pipeline.drawRange(range, textureId, plan, modelView, projection,
+                            RenderSystem.getShader(), draw.light);
+                }
             }
         } finally {
             RenderSystem.depthMask(previousDepthWrite);
@@ -653,7 +679,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
      * null when nothing resolves, after a one-time warning.
      */
     private MaterialDefinition resolveMaterial(SoftBodyVehicle vehicle, FlexbodyContainer flex,
-                                               SubMeshRange range) {
+                                               SubMeshRange range, MaterialDefinition variant) {
         String namespace = flex.vehicleNamespace;
         MaterialDefinition baseMaterial = MaterialLibrary.getMaterial(namespace, range.materialName);
         String selectedName = range.materialName;
@@ -675,6 +701,7 @@ public class PhysicsVehicleRenderer extends EntityRenderer<PhysicsVehicleEntity>
             warnOnceMissingDamagedMaterial(namespace, selectedName, range.materialName);
         }
 
+        if (variant != null) return variant;
         if (baseMaterial == null) {
             warnOnceMissingMaterial(namespace, range.materialName);
         }

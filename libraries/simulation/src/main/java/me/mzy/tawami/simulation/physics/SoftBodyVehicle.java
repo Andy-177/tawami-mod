@@ -67,6 +67,7 @@ public class SoftBodyVehicle {
     void setDeformationObserver(DeformationObserver observer) {
         deformationObserver = observer;
     }
+    public final LampCircuit lamps = new LampCircuit();
     public final FlexbodyContainer flexbodies = new FlexbodyContainer();
     public final PropContainer props = new PropContainer();
     public final VehicleCameraData cameras = new VehicleCameraData();
@@ -114,6 +115,12 @@ public class SoftBodyVehicle {
     public double entityX = 0.0;
     public double entityY = 0.0;
     public double entityZ = 0.0;
+
+    void publishLights(double seconds) {
+        boolean reverse = powertrain.driveCount() > 0
+                && powertrain.authoredGearRatio(0, powertrain.selectedGear(0)) < 0;
+        lamps.advance(seconds, driverInputs.get(brakeInputSignalId), reverse, powertrain.engineRunning());
+    }
 
     public SoftBodyVehicle(String vehicleNamespace) {
         electrics.register(ElectricSignals.STEERING_INPUT);
@@ -968,6 +975,7 @@ public class SoftBodyVehicle {
         triggeredBreakGroups.clear();
         triggeredDeformGroups.clear();
         electrics.resetValues();
+        lamps.reset();
         nodes.reset();
         normalBeams.reset();
         couplers.reset();
@@ -1020,6 +1028,7 @@ public class SoftBodyVehicle {
         powertrain.clear();
         adaptiveDampers.clear();
         adaptiveDamperSpecs = List.of();
+        lamps.clear();
         flexbodies.clear();
         props.clear();
         cameras.clear();
