@@ -30,6 +30,31 @@ class CollisionChunkIndexTest {
         }
     }
 
+    @Test
+    void vehicleLevelAabbSkipsDisjointCrossVehicleChunkPairs() {
+        SoftBodyVehicle face = triangleVehicleAtOrigin();
+        SoftBodyVehicle point = new SoftBodyVehicle(null);
+        setNode(point, 0, 0.0f, 0.25f, 0.25f, true);
+        // Separate along X while keeping Y/Z identical so a 1D Y/Z SAP would otherwise visit chunks.
+        point.entityX = 5.0;
+        SoftBodyCollisionManager manager = new SoftBodyCollisionManager();
+        CollisionPipeline pipeline = new CollisionPipeline(new VoxelSnapshot(), manager);
+
+        face.collisionChunks.refit(.005, false);
+        point.collisionChunks.refit(.005, false);
+        pipeline.generateChunkCollisionCandidates(face, List.of(point));
+        assertEquals(0, manager.contactCount.get());
+        assertEquals(0, face.collisionChunkPairTests);
+
+        point.entityX = 0.0;
+        manager.clearContacts();
+        face.collisionChunks.refit(.005, false);
+        point.collisionChunks.refit(.005, false);
+        pipeline.generateChunkCollisionCandidates(face, List.of(point));
+        assertEquals(1, manager.contactCount.get());
+        assertTrue(face.collisionChunkPairTests > 0);
+    }
+
     private static int countCross(SoftBodyVehicle face, SoftBodyVehicle point,
                                   CollisionPipeline pipeline, SoftBodyCollisionManager manager) {
         manager.clearContacts();

@@ -46,6 +46,10 @@ final class CollisionChunkIndex {
     private double[] nodeChunkMaxX = new double[0], nodeChunkMaxY = new double[0], nodeChunkMaxZ = new double[0];
     private double[] meshletMinX = new double[0], meshletMinY = new double[0], meshletMinZ = new double[0];
     private double[] meshletMaxX = new double[0], meshletMaxY = new double[0], meshletMaxZ = new double[0];
+    private double allNodesMinX = Double.POSITIVE_INFINITY, allNodesMinY = Double.POSITIVE_INFINITY, allNodesMinZ = Double.POSITIVE_INFINITY;
+    private double allNodesMaxX = Double.NEGATIVE_INFINITY, allNodesMaxY = Double.NEGATIVE_INFINITY, allNodesMaxZ = Double.NEGATIVE_INFINITY;
+    private double allMeshletsMinX = Double.POSITIVE_INFINITY, allMeshletsMinY = Double.POSITIVE_INFINITY, allMeshletsMinZ = Double.POSITIVE_INFINITY;
+    private double allMeshletsMaxX = Double.NEGATIVE_INFINITY, allMeshletsMaxY = Double.NEGATIVE_INFINITY, allMeshletsMaxZ = Double.NEGATIVE_INFINITY;
     private double[] nodeChunkReferenceSpan = new double[0];
     private double[] meshletReferenceSpan = new double[0];
 
@@ -230,6 +234,10 @@ final class CollisionChunkIndex {
 
         stretchedMeshletCount = 0;
         maxMeshletSpanRatio = 1.0;
+        double totalMeshletMinX = Double.POSITIVE_INFINITY, totalMeshletMinY = Double.POSITIVE_INFINITY;
+        double totalMeshletMinZ = Double.POSITIVE_INFINITY;
+        double totalMeshletMaxX = Double.NEGATIVE_INFINITY, totalMeshletMaxY = Double.NEGATIVE_INFINITY;
+        double totalMeshletMaxZ = Double.NEGATIVE_INFINITY;
         for (int meshlet = 0; meshlet < triangleMeshletCount(); meshlet++) {
             resetBounds(meshletMinX, meshletMinY, meshletMinZ,
                     meshletMaxX, meshletMaxY, meshletMaxZ, meshlet);
@@ -252,6 +260,14 @@ final class CollisionChunkIndex {
                 tightMaxY = Math.max(tightMaxY, Math.max(nodes.posY[a], Math.max(nodes.posY[b], nodes.posY[c])));
                 tightMaxZ = Math.max(tightMaxZ, Math.max(nodes.posZ[a], Math.max(nodes.posZ[b], nodes.posZ[c])));
             }
+            if (meshletMinX[meshlet] != Double.POSITIVE_INFINITY) {
+                totalMeshletMinX = Math.min(totalMeshletMinX, meshletMinX[meshlet]);
+                totalMeshletMinY = Math.min(totalMeshletMinY, meshletMinY[meshlet]);
+                totalMeshletMinZ = Math.min(totalMeshletMinZ, meshletMinZ[meshlet]);
+                totalMeshletMaxX = Math.max(totalMeshletMaxX, meshletMaxX[meshlet]);
+                totalMeshletMaxY = Math.max(totalMeshletMaxY, meshletMaxY[meshlet]);
+                totalMeshletMaxZ = Math.max(totalMeshletMaxZ, meshletMaxZ[meshlet]);
+            }
             if (triangleMeshletEnd(meshlet) - triangleMeshletStart(meshlet) > 1
                     && tightMinX != Double.POSITIVE_INFINITY) {
                 double ratio = aabbSpan(tightMinX, tightMinY, tightMinZ, tightMaxX, tightMaxY, tightMaxZ)
@@ -260,6 +276,8 @@ final class CollisionChunkIndex {
                 if (ratio > SPAN_WARNING_RATIO) stretchedMeshletCount++;
             }
         }
+        allMeshletsMinX = totalMeshletMinX; allMeshletsMinY = totalMeshletMinY; allMeshletsMinZ = totalMeshletMinZ;
+        allMeshletsMaxX = totalMeshletMaxX; allMeshletsMaxY = totalMeshletMaxY; allMeshletsMaxZ = totalMeshletMaxZ;
         refitMeshletBoundsNanos = detailedTimings ? System.nanoTime() - stageStarted : 0L;
     }
 
@@ -311,6 +329,13 @@ final class CollisionChunkIndex {
             }
             triangleMeshletSuperIsland[meshlet] = island;
         }
+    }
+
+    boolean meshletsOverlapVehicleNodes(CollisionChunkIndex nodes) {
+        return overlaps(allMeshletsMinX, allMeshletsMinY, allMeshletsMinZ,
+                allMeshletsMaxX, allMeshletsMaxY, allMeshletsMaxZ,
+                nodes.allNodesMinX, nodes.allNodesMinY, nodes.allNodesMinZ,
+                nodes.allNodesMaxX, nodes.allNodesMaxY, nodes.allNodesMaxZ);
     }
 
     boolean chunksOverlap(int meshlet, CollisionChunkIndex nodes, int nodeChunk) {
@@ -511,6 +536,8 @@ final class CollisionChunkIndex {
     }
 
     private void rebuildNodeChunkSap() {
+        allNodesMinX = allNodesMinY = allNodesMinZ = Double.POSITIVE_INFINITY;
+        allNodesMaxX = allNodesMaxY = allNodesMaxZ = Double.NEGATIVE_INFINITY;
         int count = nodeChunkCount();
         if (count == 0) return;
         double minX = Double.POSITIVE_INFINITY, minY = Double.POSITIVE_INFINITY, minZ = Double.POSITIVE_INFINITY;
@@ -523,6 +550,8 @@ final class CollisionChunkIndex {
             maxY = Math.max(maxY, nodeChunkMaxY[chunk]);
             maxZ = Math.max(maxZ, nodeChunkMaxZ[chunk]);
         }
+        allNodesMinX = minX; allNodesMinY = minY; allNodesMinZ = minZ;
+        allNodesMaxX = maxX; allNodesMaxY = maxY; allNodesMaxZ = maxZ;
         nodeChunkSweepAxis = (byte) longestAxis(maxX - minX, maxY - minY, maxZ - minZ);
         for (int chunk = 0; chunk < count; chunk++) {
             sortedNodeChunkKeys[chunk] = sortKey(axisChunkMin(chunk, nodeChunkSweepAxis), chunk);
