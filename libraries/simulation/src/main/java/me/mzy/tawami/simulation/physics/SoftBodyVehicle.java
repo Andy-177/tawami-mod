@@ -69,6 +69,33 @@ public class SoftBodyVehicle {
     }
     public final LampCircuit lamps = new LampCircuit();
     public final FlexbodyContainer flexbodies = new FlexbodyContainer();
+
+    // --- Sleep / activity / LOD state (see PhysicsSleepPolicy, CollisionLodPolicy,
+    //     ComputeAllocationPolicy) -----------------------------------------------
+    /** Sleep/wake state machine for this vehicle. */
+    public final PhysicsSleepPolicy sleepPolicy = new PhysicsSleepPolicy(this);
+    /** Collision level of detail for this vehicle. */
+    public CollisionLod collisionLod = CollisionLod.FULL;
+    /** Whether the player is driving this vehicle this step. */
+    public boolean playerDriven;
+    /** Maximum squared node speed this substep (m&sup2;/s&sup2), set by the physics step. */
+    public float maxNodeSpeedSq;
+    /** Squared centre-of-mass acceleration this substep (m&sup2;/s&sup4), set by the physics step. */
+    public float comAccelSq;
+    /** Whether a deform or break group fired on this vehicle in the recent window. */
+    public boolean deformationActive;
+    /** Remaining substeps before {@link #deformationActive} decays. */
+    public int deformationCooldownSubsteps;
+    /** Computed activity factor in {@code 0..1} for compute allocation. */
+    public float activityFactor;
+    /** Computed compute share in {@code 0..1} from {@link ComputeAllocationPolicy#allocationFor}. */
+    public float computeAllocation;
+    /** Collision contact streak used by the "less then more" contact budget. */
+    public int contactStreak;
+
+    /** 本子步是否在玩家前方视线内；由客户端捕获阶段设置，用于视线感知休眠。 */
+    public boolean visibleToPlayer;
+    // ---------------------------------------------------------------------------
     public final PropContainer props = new PropContainer();
     public final VehicleCameraData cameras = new VehicleCameraData();
     public final PhysicsRenderTimeline renderTimeline = new PhysicsRenderTimeline();
@@ -223,6 +250,10 @@ public class SoftBodyVehicle {
 
     private final float[] previousComVelocity = new float[3];
     private boolean hasPreviousComVelocity;
+    /** Current centre-of-mass velocity, sampled each substep for sleep heuristics. */
+    public float comVelX, comVelY, comVelZ;
+    /** Centre-of-mass velocity at the start of the previous substep. */
+    public float prevComVelX, prevComVelY, prevComVelZ;
     private static final double MIN_BODY_AXIS_LENGTH = 1.0e-9;
     private double bodyForwardX, bodyForwardY, bodyForwardZ;
     private double horizontalSpeedMps;
@@ -967,6 +998,75 @@ public class SoftBodyVehicle {
         return dampingBudget(beams, i, invDt) / beams.cutoffHighFrequencyGain(i, dt);
     }
 
+    /** Record a contact involving this vehicle; wakes it if sleeping. */
+    public void noteContact() {
+        sleepPolicy.noteContact();
+        contactStreak++;
+    }
+
+    /** Record player input for this vehicle; wakes it if sleeping. */
+    public void noteInput() {
+        sleepPolicy.noteInput();
+    }
+
+    /** Mark deformation state; decays over {@link #deformationCooldownSubsteps}. */
+    public void setDeforming(boolean deforming) {
+        deformationActive = deforming;
+        if (deforming) {
+            deformationCooldownSubsteps = 60; // ~30 ms at 2000 Hz
+        }
+    }
+
+    /** Advance the deformation cooldown by one substep. */
+    public void tickDeformationCooldown() {
+        if (deformationCooldownSubsteps > 0) {
+            deformationCooldownSubsteps--;
+        } else {
+            deformationActive = false;
+        }
+    }
+
+    /**
+     * Compute the activity factor in {@code 0..1}: motion, recent deformation
+     * and player driving raise it; a still, undeforming vehicle trends toward
+     * zero so it receives less compute.
+     */
+    public void updateActivity() {
+        float motion = Math.min(1.0f,
+                (float) Math.sqrt(maxNodeSpeedSq) / 5.0f); // saturates at 5 m/s
+        float deform = deformationActive || deformationCooldownSubsteps > 0 ? 1.0f : 0.0f;
+        float drive = playerDriven ? 1.0f : 0.0f;
+        activityFactor = Math.max(motion, Math.max(deform, drive));
+    }
+
+    /**
+     * Advance the sleep policy for one substep. Returns {@code true} when this
+     * vehicle should be simulated this substep. Contacts are reported through
+     * {@link #noteContact}.
+     *
+     * @param subDt the substep delta time
+     * @param hasInput whether the player drives this vehicle this substep
+     */
+    public boolean beginSubstep(float subDt, boolean hasInput) {
+        return sleepPolicy.beginSubstep(subDt, hasInput, deformationActive);
+    }
+
+    /** Suspend this vehicle because its chunks unloaded; owned by the client lifecycle. */
+    public void freezeOffline() {
+        sleepPolicy.freeze();
+        collisionLod = CollisionLod.FROZEN;
+    }
+
+    /** Restore this vehicle after its chunks reload. */
+    public void unfreezeOffline() {
+        sleepPolicy.unfreeze();
+        if (!sleepPolicy.isAwake()) {
+            collisionLod = CollisionLod.STATIC_PROXY;
+        } else {
+            collisionLod = CollisionLod.FULL;
+        }
+    }
+
     /**
      * Reset velocity and deformation state.
      */
@@ -1038,6 +1138,16 @@ public class SoftBodyVehicle {
         triggeredDeformGroups.clear();
         maxTrackedPartId = -1;
         selfCollisionIslands.markAllDirty();
+        sleepPolicy.reset();
+        collisionLod = CollisionLod.FULL;
+        playerDriven = false;
+        maxNodeSpeedSq = 0.0f;
+        comAccelSq = 0.0f;
+        deformationActive = false;
+        deformationCooldownSubsteps = 0;
+        activityFactor = 0.0f;
+        contactStreak = 0;
+        visibleToPlayer = false;
 
         System.out.println("Vehicle data cleared and reset");
     }

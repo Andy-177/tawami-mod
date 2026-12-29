@@ -737,7 +737,8 @@ public final class CollisionPipeline {
         TriangleContainer triangles = triangleVehicle.triangles;
         buffer.reset(triangleVehicle);
 
-        for (int meshlet = meshletStart; meshlet < meshletEnd; meshlet++) {
+        int stride = CollisionLodPolicy.meshletStride(triangleVehicle.collisionLod);
+        for (int meshlet = meshletStart; meshlet < meshletEnd; meshlet += stride) {
             if (!triangleChunks.meshletActive(meshlet)) continue;
             for (SoftBodyVehicle nodeVehicle : activeVehicles) {
                 CollisionChunkIndex nodeChunks = nodeVehicle.collisionChunks;

@@ -7,6 +7,8 @@ import me.mzy.tawami.minecraft.Tawami;
 import me.mzy.tawami.minecraft.client.config.TawamiConfigManager;
 import me.mzy.tawami.assets.debug.LoadTiming;
 import me.mzy.tawami.assets.material.MaterialLibrary;
+import me.mzy.tawami.assets.config.TawamiConfig;
+import me.mzy.tawami.minecraft.client.config.TawamiConfigManager;
 import me.mzy.tawami.visuals.model.DaeMeshLoader;
 import me.mzy.tawami.visuals.model.FlexbodyBindingUtil;
 import me.mzy.tawami.simulation.physics.FlexbodyContainer;
@@ -640,6 +642,22 @@ public final class ClientVehicleManager {
                     continue;
                 }
                 SoftBodyVehicle vehicle = managed.softBody;
+                PhysicsVehicleEntity entity = managed.entity;
+
+                // Render LOD: skip GPU skinning for vehicles outside the view frustum.
+                // Physics continues to run; only the visual work is deferred.
+                if (TawamiConfigManager.get().optimization.renderLod && entity != null
+                        && client.player != null) {
+                    // Render LOD: skip GPU skinning for vehicles the renderer would cull.
+                    // Physics keeps running; only the visual work is deferred.
+                    double dx = entity.getX() - client.player.getX();
+                    double dy = entity.getY() - client.player.getY();
+                    double dz = entity.getZ() - client.player.getZ();
+                    if (!entity.shouldRender(dx * dx + dy * dy + dz * dz)) {
+                        continue;
+                    }
+                }
+
                 FlexbodyContainer flex = vehicle.flexbodies;
                 NodeContainer nodes = vehicle.nodes;
 

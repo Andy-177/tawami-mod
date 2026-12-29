@@ -56,6 +56,19 @@ public final class TawamiConfig {
         public double heapHighWatermark = 0.85;
     }
 
+    public Optimization optimization = new Optimization();
+
+    public static final class Optimization {
+        /** Freeze physics for vehicles with no motion events; wake on impact, fall or input. */
+        public boolean physicsSleep = true;
+        /** Reduce triangle-mesh collision precision for distant / static vehicles. */
+        public boolean collisionLod = true;
+        /** Skip GPU skinning and rendering for vehicles outside the view frustum. */
+        public boolean renderLod = true;
+        /** Give the player-driven vehicle the full compute share. */
+        public boolean playerComputePriority = true;
+    }
+
     public static final class VehiclePicker {
         /** Scale multiplier relative to the vanilla inventory panel (1.0 = exact vanilla size). */
         public double scale = 1.0;

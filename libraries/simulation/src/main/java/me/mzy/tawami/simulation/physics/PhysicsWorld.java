@@ -1,6 +1,7 @@
 package me.mzy.tawami.simulation.physics;
 
 import me.mzy.tawami.simulation.physics.electrics.ElectricSnapshot;
+import me.mzy.tawami.simulation.physics.electrics.ElectricSignals;
 
 
 import java.io.IOException;
@@ -89,7 +90,53 @@ public class PhysicsWorld {
 
     private int nextVehicleId = 0;
 
+    /** The vehicle the player is currently driving/riding; receives full compute priority. */
+    private volatile SoftBodyVehicle playerDrivenVehicle;
+
+    /** Whether stop-motion sleep is enabled. */
+    private boolean physicsSleepEnabled = true;
+    /** Whether collision level-of-detail is enabled. */
+    private boolean collisionLodEnabled = true;
+
     public final java.util.List<SoftBodyVehicle> vehicles = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /** Set the player-driven vehicle so it keeps full compute share. Call from the host thread. */
+    public void setPlayerDrivenVehicle(SoftBodyVehicle vehicle) {
+        playerDrivenVehicle = vehicle;
+        for (SoftBodyVehicle v : vehicles) {
+            v.playerDriven = (v == vehicle);
+        }
+    }
+
+    public SoftBodyVehicle playerDrivenVehicle() {
+        return playerDrivenVehicle;
+    }
+
+    public void setPhysicsSleepEnabled(boolean enabled) {
+        physicsSleepEnabled = enabled;
+        if (!enabled) {
+            for (SoftBodyVehicle v : vehicles) {
+                v.sleepPolicy.wake();
+            }
+        }
+    }
+
+    public boolean physicsSleepEnabled() {
+        return physicsSleepEnabled;
+    }
+
+    public void setCollisionLodEnabled(boolean enabled) {
+        collisionLodEnabled = enabled;
+        if (!enabled) {
+            for (SoftBodyVehicle v : vehicles) {
+                v.collisionLod = CollisionLod.FULL;
+            }
+        }
+    }
+
+    public boolean collisionLodEnabled() {
+        return collisionLodEnabled;
+    }
 
     public PhysicsWorld() { this(PhysicsStepHost.HEADLESS); }
 
@@ -201,6 +248,8 @@ public class PhysicsWorld {
         if (vehicle.vehicleId < 0) {
             vehicle.vehicleId = nextVehicleId++;
         }
+        // Returning from an unloaded chunk: resume simulation.
+        vehicle.unfreezeOffline();
         vehicles.add(vehicle);
     }
 
@@ -209,6 +258,8 @@ public class PhysicsWorld {
         if (vehicle == null) return;
         vehicles.remove(vehicle);
         vehicle.renderTimeline.clear();
+        // Offline / unloaded chunk: freeze physics entirely.
+        vehicle.freezeOffline();
     }
 
     /**
@@ -254,6 +305,7 @@ public class PhysicsWorld {
         List<PhysicsRenderTimeline.Writer> renderWriters = new ArrayList<>(activeVehicles.size());
         List<ElectricSnapshot> electricSnapshots = new ArrayList<>(activeVehicles.size());
         for (SoftBodyVehicle vehicle : activeVehicles) {
+            vehicle.playerDriven = (vehicle == playerDrivenVehicle);
             ElectricSnapshot electricSnapshot = vehicle.electrics.snapshot();
             vehicle.driverInputs.latchTargets(electricSnapshot);
             electricSnapshots.add(electricSnapshot);
@@ -292,6 +344,8 @@ public class PhysicsWorld {
         float subDt = (float) (dt / subSteps);
         float plasticRelaxation = 1.0f;
         int broadphaseRate = 10;
+        boolean[] simulateThisSubstep = new boolean[activeVehicles.size()];
+        boolean[] simulatedThisStep = new boolean[activeVehicles.size()];
         double internalForceMs = 0.0, globalSAPMs = 0.0, dyeCollisionMs = 0.0, softCollisionMs = 0.0, mcCollisionMs = 0.0;
         double candidateGenerationMs = 0.0, colorMs = 0.0;
         double candidateParallelMs = 0.0, candidateMergeMs = 0.0;
@@ -334,11 +388,85 @@ public class PhysicsWorld {
                 delayedContacts.beginSubstep(activeVehicles, subDt);
             }
 
+            // --- Per-vehicle activity, sleep and LOD -----------------------------------
+            // Decide, before integration, which vehicles are simulated this substep.
+            // Sleeping vehicles keep their last published snapshot and frozen bounds;
+            // they are still hittable by moving vehicles (handled as collision targets)
+            // and wake on input, motion or contact.
+            for (int i = 0; i < activeVehicles.size(); i++) {
+                SoftBodyVehicle vehicle = activeVehicles.get(i);
+                NodeContainer nodes = vehicle.nodes;
+                float maxSpeedSq = 0.0f;
+                double cmX = 0.0, cmY = 0.0, cmZ = 0.0, totalMass = 0.0;
+                for (int n = 0; n < nodes.count; n++) {
+                    float sx = nodes.velX[n], sy = nodes.velY[n], sz = nodes.velZ[n];
+                    float speedSq = sx * sx + sy * sy + sz * sz;
+                    if (speedSq > maxSpeedSq) maxSpeedSq = speedSq;
+                    double mass = nodes.mass[n];
+                    totalMass += mass;
+                    cmX += sx * mass;
+                    cmY += sy * mass;
+                    cmZ += sz * mass;
+                }
+                vehicle.maxNodeSpeedSq = maxSpeedSq;
+                if (totalMass > 1.0e-9) {
+                    cmX /= totalMass; cmY /= totalMass; cmZ /= totalMass;
+                }
+                float dcmX = (float) (cmX - vehicle.prevComVelX);
+                float dcmY = (float) (cmY - vehicle.prevComVelY);
+                float dcmZ = (float) (cmZ - vehicle.prevComVelZ);
+                vehicle.comAccelSq = (dcmX * dcmX + dcmY * dcmY + dcmZ * dcmZ)
+                        / (subDt * subDt);
+                vehicle.prevComVelX = (float) cmX;
+                vehicle.prevComVelY = (float) cmY;
+                vehicle.prevComVelZ = (float) cmZ;
+
+                ElectricSnapshot snap = electricSnapshots.get(i);
+                float throttle = (float) snap.get(ElectricSignals.THROTTLE_INPUT);
+                float brake = (float) snap.get(ElectricSignals.BRAKE_INPUT);
+                float steering = Math.abs((float) snap.get(ElectricSignals.STEERING_INPUT));
+                boolean hasInput = vehicle.playerDriven
+                        || throttle > 0.05f || brake > 0.05f || steering > 0.05f;
+
+                // Stop-motion sleep: frozen vehicles skip integration this substep.
+                boolean shouldSimulate = physicsSleepEnabled
+                        ? vehicle.beginSubstep(subDt, hasInput)
+                        : true;
+                simulateThisSubstep[i] = shouldSimulate;
+                simulatedThisStep[i] = simulatedThisStep[i] || shouldSimulate;
+
+                // Collision level of detail: distant / inactive vehicles use a
+                // coarser triangle mesh; the player-driven vehicle stays full.
+                if (collisionLodEnabled) {
+                    vehicle.collisionLod = CollisionLodPolicy.lodFor(
+                            vehicle, vehicle.sleepPolicy.state(),
+                            vehicle.playerDriven, vehicle.activityFactor, false);
+                } else {
+                    vehicle.collisionLod = CollisionLod.FULL;
+                }
+
+                // Dynamic compute share: activity amplitude squared, so the
+                // smaller the motion/deformation the smaller the share.
+                vehicle.computeAllocation = ComputeAllocationPolicy.allocationFor(
+                        vehicle.playerDriven, vehicle.activityFactor, vehicle.collisionLod);
+                vehicle.tickDeformationCooldown();
+                vehicle.updateActivity();
+            }
+
+            // Decay contact streaks for vehicles without contact this substep so the
+            // "less then more" budget ramps down once a collision burst settles.
+            for (int i = 0; i < activeVehicles.size(); i++) {
+                SoftBodyVehicle vehicle = activeVehicles.get(i);
+                if (vehicle.contactStreak > 0) vehicle.contactStreak--;
+            }
+
             long ti1 = detailedTimings ? System.nanoTime() : 0L;
 
-            IntStream.range(0, activeVehicles.size()).parallel().forEach(index ->
-                    activeVehicles.get(index).solveInternalForces(
-                            subDt, plasticRelaxation, electricSnapshots.get(index)));
+            IntStream.range(0, activeVehicles.size()).parallel().forEach(index -> {
+                if (!simulateThisSubstep[index]) return;
+                activeVehicles.get(index).solveInternalForces(
+                        subDt, plasticRelaxation, electricSnapshots.get(index));
+            });
 
             long ti2 = detailedTimings ? System.nanoTime() : 0L;
             long substepInternalNs = detailedTimings ? ti2 - ti1 : 0L;
@@ -371,7 +499,16 @@ public class PhysicsWorld {
                     }
                     vehicle.globalNodeOffset = activeOffset;
                     activeOffset += vehicle.nodes.count;
-                    vehicle.collisionChunks.refit(subDt * broadphaseRate, detailedTimings);
+                    // Sleeping / offline-frozen vehicles keep their last (frozen) bounds so
+                    // moving vehicles can still collide with them; skip the costly refit.
+                    boolean frozenBounds = collisionLodEnabled && (
+                            vehicle.sleepPolicy.isSleeping()
+                            || vehicle.sleepPolicy.isFrozen()
+                            || vehicle.collisionLod == CollisionLod.STATIC_PROXY
+                            || vehicle.collisionLod == CollisionLod.FROZEN);
+                    if (!frozenBounds) {
+                        vehicle.collisionChunks.refit(subDt * broadphaseRate, detailedTimings);
+                    }
                     refitNodeBoundsMs += vehicle.collisionChunks.refitNodeBoundsNanos / 1_000_000.0;
                     refitNodeChunkBoundsMs += vehicle.collisionChunks.refitNodeChunkBoundsNanos / 1_000_000.0;
                     refitChunkSapMs += vehicle.collisionChunks.refitChunkSapNanos / 1_000_000.0;
@@ -483,6 +620,22 @@ public class PhysicsWorld {
                     collisionPipeline.observeInterVehicleResponses(false);
                 }
                 if (detailedTimings) substepSoftNs = System.nanoTime() - softStarted;
+
+                // Wake any vehicle struck this substep so it resumes simulation, and
+                // track the contact streak per vehicle for the "less then more"
+                // contact budget: a fresh collision burst ramps the budget up, then
+                // it decays once contacts settle.
+                int contactCount = collisionManager.contactCount.get();
+                for (int id = 0; id < contactCount; id++) {
+                    SoftBodyVehicle nodeVeh = collisionManager.contactNodeVeh[id];
+                    SoftBodyVehicle triVeh = collisionManager.contactTriVeh[id];
+                    if (nodeVeh != null) {
+                        nodeVeh.noteContact();
+                    }
+                    if (triVeh != null && triVeh != nodeVeh) {
+                        triVeh.noteContact();
+                    }
+                }
             }
             int substepAabbPassed = (int) (narrowStats & CollisionPipeline.NARROW_STAT_MASK);
             int substepResolved = (int) ((narrowStats >>> CollisionPipeline.NARROW_STAT_BITS)
@@ -502,6 +655,15 @@ public class PhysicsWorld {
                 // Each task owns both the vehicle and its writer until the substep barrier.
                 IntStream.range(0, activeVehicles.size()).parallel().forEach(index -> {
                     SoftBodyVehicle vehicle = activeVehicles.get(index);
+                    if (!simulateThisSubstep[index]) {
+                        // Still publish the frozen snapshot so the renderer keeps showing it.
+                        long start = detailedTimings ? System.nanoTime() : 0L;
+                        NodeContainer nodes = vehicle.nodes;
+                        preparedStep.renderWriters().get(index).publish(snapshotIndex, offsetNs,
+                                nodes.posX, nodes.posY, nodes.posZ, nodes.velX, nodes.velY, nodes.velZ);
+                        if (detailedTimings) snapshotNsByVehicle[index] += System.nanoTime() - start;
+                        return;
+                    }
                     collisionPipeline.solveEnvironmentCollisions(vehicle, subDt);
                     long start = detailedTimings ? System.nanoTime() : 0L;
                     NodeContainer nodes = vehicle.nodes;
@@ -510,8 +672,11 @@ public class PhysicsWorld {
                     if (detailedTimings) snapshotNsByVehicle[index] += System.nanoTime() - start;
                 });
             } else {
-                activeVehicles.parallelStream().forEach(vehicle ->
-                        collisionPipeline.solveEnvironmentCollisions(vehicle, subDt));
+                for (int i = 0; i < activeVehicles.size(); i++) {
+                    if (!simulateThisSubstep[i]) continue;
+                    collisionPipeline.solveEnvironmentCollisions(
+                            activeVehicles.get(i), subDt);
+                }
             }
 
             long ti5 = detailedTimings ? System.nanoTime() : 0L;
@@ -542,11 +707,13 @@ public class PhysicsWorld {
         }
 
         long t3 = detailedTimings ? System.nanoTime() : 0L;
-        activeVehicles.parallelStream().forEach(vehicle -> {
+        for (int i = 0; i < activeVehicles.size(); i++) {
+            SoftBodyVehicle vehicle = activeVehicles.get(i);
+            if (!simulatedThisStep[i]) continue;
             vehicle.updateLocalOriginCache();
             vehicle.updateBeamPrecompression(dt);
             vehicle.sampleMotion(dt);
-        });
+        }
         long t4 = detailedTimings ? System.nanoTime() : 0L;
         double postUpdateMs = detailedTimings ? (t4 - t3) / 1_000_000.0 : 0.0;
 
@@ -665,6 +832,11 @@ public class PhysicsWorld {
         int totalMeshlets = 0;
         for (SoftBodyVehicle vehicle : activeVehicles) {
             CollisionPipeline.clearCandidateStats(vehicle);
+            // Offline-frozen vehicles contribute no collision candidates.
+            if (vehicle.sleepPolicy.isFrozen()
+                    || vehicle.collisionLod == CollisionLod.FROZEN) {
+                continue;
+            }
             totalMeshlets += vehicle.collisionChunks.triangleMeshletCount();
         }
         int meshletsPerTask = candidateMeshletsPerTask(totalMeshlets,
@@ -672,23 +844,48 @@ public class PhysicsWorld {
 
         int taskCount = 0;
         for (SoftBodyVehicle vehicle : activeVehicles) {
+            if (vehicle.sleepPolicy.isFrozen()
+                    || vehicle.collisionLod == CollisionLod.FROZEN) {
+                continue;
+            }
             int meshletCount = vehicle.collisionChunks.triangleMeshletCount();
-            taskCount += (meshletCount + meshletsPerTask - 1) / meshletsPerTask;
+            int perTask = meshletsPerTaskFor(vehicle, meshletsPerTask);
+            taskCount += (meshletCount + perTask - 1) / perTask;
         }
         ensureCandidateTaskCapacity(taskCount);
 
         int task = 0;
         for (SoftBodyVehicle vehicle : activeVehicles) {
+            if (vehicle.sleepPolicy.isFrozen()
+                    || vehicle.collisionLod == CollisionLod.FROZEN) {
+                continue;
+            }
             int meshletCount = vehicle.collisionChunks.triangleMeshletCount();
-            for (int start = 0; start < meshletCount; start += meshletsPerTask) {
+            int perTask = meshletsPerTaskFor(vehicle, meshletsPerTask);
+            for (int start = 0; start < meshletCount; start += perTask) {
                 candidateTaskVehicles[task] = vehicle;
                 candidateTaskMeshletStarts[task] = start;
                 candidateTaskMeshletEnds[task] = Math.min(meshletCount,
-                        start + meshletsPerTask);
+                        start + perTask);
                 task++;
             }
         }
         return taskCount;
+    }
+
+    /**
+     * Meshlets per candidate task for one vehicle under its collision LOD.
+     * Reduced LOD covers fewer meshlets per task (coarser broadphase); static
+     * proxies are still iterated so they remain hittable, but cheaply.
+     */
+    private static int meshletsPerTaskFor(SoftBodyVehicle vehicle, int fullPerTask) {
+        return switch (vehicle.collisionLod) {
+            case FULL -> fullPerTask;
+            case REDUCED -> Math.max(CANDIDATE_MIN_MESHLETS_PER_TASK,
+                    CollisionLodPolicy.REDUCED_MESHLETS_PER_TASK);
+            case STATIC_PROXY -> CollisionLodPolicy.REDUCED_MESHLETS_PER_TASK;
+            case FROZEN -> 0;
+        };
     }
 
     /**

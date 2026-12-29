@@ -15,6 +15,7 @@ import me.mzy.tawami.minecraft.client.physics.ClientPhysicsLoop;
 import me.mzy.tawami.minecraft.client.render.BeamDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.LatchDebugRenderer;
 import me.mzy.tawami.minecraft.client.render.PhysicsVehicleRenderer;
+import me.mzy.tawami.minecraft.client.minecraft.MinecraftPhysicsHost;
 import me.mzy.tawami.minecraft.client.render.VehicleTextureUploader;
 import me.mzy.tawami.minecraft.client.ui.VehicleThumbnailCache;
 import me.mzy.tawami.minecraft.item.VehicleSpawnerItem;
@@ -33,7 +34,8 @@ import net.minecraft.text.Text;
 import java.io.File;
 
 public class TawamiClient implements ClientModInitializer {
-	public static final PhysicsWorld PHYSICS_WORLD = new PhysicsWorld(new me.mzy.tawami.minecraft.client.minecraft.MinecraftPhysicsHost());
+	public static final MinecraftPhysicsHost PHYSICS_HOST = new MinecraftPhysicsHost();
+	public static final PhysicsWorld PHYSICS_WORLD = new PhysicsWorld(PHYSICS_HOST);
 	public static final AsyncPhysicsScheduler PHYSICS_SCHEDULER = new AsyncPhysicsScheduler(PHYSICS_WORLD);
 	public static final File GAME_DIR = FabricLoader.getInstance().getGameDir().toFile();
 	private static VehicleCatalog vehicleCatalog = VehicleCatalog.scan(java.util.List.of());
@@ -58,6 +60,9 @@ public class TawamiClient implements ClientModInitializer {
 		// 加载配置文件，确定资产根列表并确保目录存在
 		TawamiConfig config = TawamiConfigManager.initialize(
 				FabricLoader.getInstance().getConfigDir(), GAME_DIR);
+		PHYSICS_WORLD.setPhysicsSleepEnabled(config.optimization.physicsSleep);
+		PHYSICS_WORLD.setCollisionLodEnabled(config.optimization.collisionLod);
+		PHYSICS_HOST.setWorld(PHYSICS_WORLD);
 		PhysicsTraceController traceController = new PhysicsTraceController(
 				PHYSICS_WORLD, config.diagnostics,
 				FabricLoader.getInstance().getGameDir().resolve("tawami-traces"));
